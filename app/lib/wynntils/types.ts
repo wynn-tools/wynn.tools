@@ -5,7 +5,7 @@ export interface ResolvedImport {
   itemId: number
   /** Shorthand id → raw applied value, ready for the slot's override map. */
   overrides: Map<string, number>
-  /** Powder ids in encoded order, format = elementIdx * 6 + (tier - 1). */
+  /** Powder ids in encoded order, format = elementIdx * POWDER_TIERS + (tier - 1). */
   powders: number[]
   /** Non-fatal per-row notes (unknown stat, dropped powder, ring-slot fallback, ignored shiny/reroll). */
   warnings: string[]
