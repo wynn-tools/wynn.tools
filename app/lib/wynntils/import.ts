@@ -1,12 +1,11 @@
-import type { Block } from './decode'
+import type { Block, IdentificationLayout } from './decode'
 import type { ImportError, ImportRow, ResolvedImport } from './types'
 import type { BuildContext } from '~/lib/build/compute-build'
 import type { CleanedRawItem } from '~/lib/build/resolve'
 import { IDENTIFICATION_MAP } from '~/lib/data/cdn-adapter/key-maps'
+import { POWDER_TIERS } from '~/lib/data/powder-constants'
 import { expandItem } from '~/lib/math/expand-item'
 import { parseIdString } from './decode'
-
-const POWDER_TIERS_PER_ELEM = 6
 
 const TYPE_TO_SLOTS: Record<string, number[]> = {
   helmet: [0],
@@ -63,12 +62,12 @@ function findItemByName(ctx: BuildContext, name: string): CleanedRawItem | null 
   return null
 }
 
-export function identValueToRaw(value: number, layout: 'v3' | 'legacy', range: IdentRange): number {
+export function identValueToRaw(value: number, layout: IdentificationLayout, range: IdentRange): number {
   const lo = Math.min(range.min, range.max)
   const hi = Math.max(range.min, range.max)
-  const v = layout === 'v3'
-    ? Math.sign(range.raw) * Math.abs(value)
-    : Math.round(range.raw * (value / 100))
+  const v = layout === 'legacy'
+    ? Math.round(range.raw * value / 100)
+    : Math.sign(range.raw) * Math.abs(value)
   return Math.max(lo, Math.min(hi, v))
 }
 
@@ -137,8 +136,10 @@ export function resolveImport(
         warnings.push(`Powder with invalid element ${p.element} — dropped.`)
         continue
       }
-      powders.push(p.element * POWDER_TIERS_PER_ELEM + (p.tier - 1))
+      powders.push(p.element * POWDER_TIERS + (p.tier - 1))
     }
+    if (powderBlock.special)
+      warnings.push('Powder special ignored (not tracked).')
   }
 
   if (blocks.some(b => b.name === 'RerollData'))

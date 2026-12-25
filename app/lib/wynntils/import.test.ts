@@ -1,6 +1,7 @@
-import type { Block } from './decode'
+import type { Block, IdentificationLayout } from './decode'
 import type { CleanedRawItem, RawItemIndex } from '~/lib/build/resolve'
 import { describe, expect, it } from 'vitest'
+import { POWDER_ID_BY_NAME } from '~/lib/data/powder-constants'
 import { DataBlockId } from './decode'
 import { parseAndResolveAll, resolveImport } from './import'
 
@@ -28,7 +29,7 @@ function mkCtx(items: CleanedRawItem[]) {
   } as any
 }
 
-function blocks(name: string, type = 0, idents: { kind: number, roll: number }[] = [], powders: { element: number, tier: number }[] = [], layout: 'v3' | 'legacy' = 'legacy'): Block[] {
+function blocks(name: string, type = 0, idents: { kind: number, roll: number }[] = [], powders: { element: number, tier: number }[] = [], layout: IdentificationLayout = 'legacy'): Block[] {
   return [
     { id: DataBlockId.StartData, name: 'StartData', version: 1 },
     { id: DataBlockId.TypeData, name: 'TypeData', itemType: type },
@@ -74,17 +75,30 @@ describe('resolveImport', () => {
     }
   })
 
-  it('v3 layout: displayed values apply as-is, spell costs take the base sign', () => {
+  it.each(['v3', 'v4'] as const)('%s layout: displayed values apply as-is, spell costs take the base sign', (layout) => {
     const ctx = mkCtx([
       mkItem(7, 'Warp', 'helmet', { str: { min: 5, max: 20, raw: 20 }, spRaw2: { min: -90, max: -389, raw: -299 } }),
     ])
     const localKeys = new Map(idKeys).set(38, 'raw2ndSpellCost')
-    const r = resolveImport(blocks('Warp', 0, [{ kind: 12, roll: 13 }, { kind: 38, roll: 236 }], [], 'v3'), ctx, localKeys, new Set(), mockGetRange)
+    const r = resolveImport(blocks('Warp', 0, [{ kind: 12, roll: 13 }, { kind: 38, roll: 236 }], [], layout), ctx, localKeys, new Set(), mockGetRange)
     expect(r.ok).toBe(true)
     if (r.ok) {
       expect(r.row.overrides.get('str')).toBe(13)
       expect(r.row.overrides.get('spRaw2')).toBe(-236)
     }
+  })
+
+  it('rounds an exact half up, as the mod does', () => {
+    const ctx = mkCtx([mkItem(7, 'Half', 'helmet', { str: { min: 15, max: 65, raw: 50 } })])
+    const r = resolveImport(blocks('Half', 0, [{ kind: 12, roll: 57 }]), ctx, idKeys, new Set(), mockGetRange)
+    expect(r.ok && r.row.overrides.get('str')).toBe(29)
+  })
+
+  it('says that a powder special is left out', () => {
+    const ctx = mkCtx([mkItem(7, 'Special', 'spear')])
+    const withSpecial = blocks('Special').map(b => b.name === 'PowderData' ? { ...b, special: { id: 1, tier: 2 } } : b)
+    const r = resolveImport(withSpecial, ctx, idKeys, new Set(), mockGetRange)
+    expect(r.ok && r.row.warnings).toEqual(['Powder special ignored (not tracked).'])
   })
 
   it('unknown item name → ImportError', () => {
@@ -145,7 +159,7 @@ describe('resolveImport', () => {
     const r = resolveImport(blocks('W', 0, [], [{ element: 0, tier: 1 }, { element: 2, tier: 3 }]), ctx, idKeys, new Set(), mockGetRange)
     expect(r.ok).toBe(true)
     if (r.ok)
-      expect(r.row.powders).toEqual([0 * 6 + 0, 2 * 6 + 2])
+      expect(r.row.powders).toEqual([POWDER_ID_BY_NAME.get('e1'), POWDER_ID_BY_NAME.get('w3')])
   })
 })
 

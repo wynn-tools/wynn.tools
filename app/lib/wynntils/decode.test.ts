@@ -125,3 +125,66 @@ describe('decodeBlocks v3 layout (Wynntils PR #4265)', () => {
     expect(blocks[2]).toMatchObject({ estimatedMaxStats: 1, stats: [{ statId: 5, max: 5 }] })
   })
 })
+
+describe('decodeBlocks v4 layout (Wynntils ENCODING_STANDARD version 4)', () => {
+  it('decodes a shared v4 item to the end', () => {
+    // From Wynnpool's decoder fixtures (MIT).
+    const blocks = parseIdString('\u{F0003}\u{F0100}\u{F0241}\u{F7363}\u{F656E}\u{F6465}\u{F6420}\u{F4C61}\u{F6D65}\u{F6E74}\u{F0003}\u{F0501}\u{F0139}\u{F461E}\u{FAF09}\u{FB70B}\u{F0500}\u{F2350}\u{F5C1D}\u{F0017}\u{F6480}\u{F0123}\u{F0052}\u{FC801}\u{F8402}\u{F2401}\u{F0036}\u{F4420}\u{F0004}\u{F0303}\u{F5555}\u{F4005}\u{F0705}\u{F04FF}')
+    expect(blocks[0]).toMatchObject({ name: 'StartData', version: 3 })
+    expect(blocks.at(-1)!.name).toBe('EndData')
+    const ident = blocks.find((b): b is IdentificationDataBlock => b.name === 'IdentificationData')!
+    expect(ident.layout).toBe('v4')
+  })
+
+  it('reads rolled stats with their meter and perfect bytes, in both modes', () => {
+    const [, normal] = decodeBlocks([0, 3, 3, 2, 0, 5, 6, 0, 0, 7, 20, 0xFF, 1, 255])
+    expect(normal).toMatchObject({ identifications: [
+      { kind: 5, base: null, value: 3, meter: 0, perfect: false },
+      { kind: 7, base: null, value: 10, meter: undefined, perfect: true },
+    ] })
+    const [, extended] = decodeBlocks([0, 3, 3, 1, 1, 1, 5, 4, 6, 2, 20, 36, 1, 255])
+    expect(extended).toMatchObject({ identifications: [
+      { kind: 5, base: 2, value: null, preid: true },
+      { kind: 6, base: 1, value: 10, meter: 36, perfect: true, preid: false },
+    ] })
+  })
+
+  it('reads tier 7 powders and the powder special', () => {
+    // Earth VII (7), empty, Air VII (35), Thunder I (8): 000111 000000 100011 001000
+    const [, powders, end] = decodeBlocks([0, 3, 4, 4, 4, 0b00011100, 0b00001000, 0b11001000, 9, 7, 255])
+    expect(powders).toEqual({
+      id: DataBlockId.PowderData,
+      name: 'PowderData',
+      powderSlots: 4,
+      powders: [{ element: 0, tier: 7 }, { element: 4, tier: 7 }, { element: 1, tier: 1 }],
+      special: { id: 9, tier: 7 },
+    })
+    expect(end?.name).toBe('EndData')
+  })
+
+  it('reads the special byte even without powders', () => {
+    const blocks = decodeBlocks([0, 3, 4, 2, 0, 0, 5, 4, 255])
+    expect(blocks.map(b => b.name)).toEqual(['StartData', 'PowderData', 'RerollData', 'EndData'])
+  })
+
+  it('reads crafted stats', () => {
+    const [, custom] = decodeBlocks([0, 3, 12, 1, 5, 20, 12, 0, 255])
+    expect(custom).toMatchObject({ identifications: [{ statId: 5, value: 10, meter: 12, perfect: false }] })
+  })
+
+  it('refuses a newer version instead of misreading it', () => {
+    expect(() => decodeBlocks([0, 4, 255])).toThrow('Unsupported encoding version: 5')
+  })
+})
+
+describe('powders before v4', () => {
+  it('keeps tier 6 powders on their own element', () => {
+    // Earth VI (6) and Air VI (30): 00110 11110
+    const [, powders] = decodeBlocks([0, 2, 4, 2, 2, 0b00110111, 0b10000000, 255])
+    expect(powders).toMatchObject({ powders: [{ element: 0, tier: 6 }, { element: 4, tier: 6 }] })
+  })
+
+  it('refuses a powder block cut short', () => {
+    expect(() => decodeBlocks([0, 2, 4, 2, 2, 0b00110111])).toThrow(/unexpected end/i)
+  })
+})
