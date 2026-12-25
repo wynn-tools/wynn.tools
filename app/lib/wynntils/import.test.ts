@@ -88,6 +88,19 @@ describe('resolveImport', () => {
     }
   })
 
+  it('rounds an exact half up, as the mod does', () => {
+    const ctx = mkCtx([mkItem(7, 'Half', 'helmet', { str: { min: 15, max: 65, raw: 50 } })])
+    const r = resolveImport(blocks('Half', 0, [{ kind: 12, roll: 57 }]), ctx, idKeys, new Set(), mockGetRange)
+    expect(r.ok && r.row.overrides.get('str')).toBe(29)
+  })
+
+  it('says that a powder special is left out', () => {
+    const ctx = mkCtx([mkItem(7, 'Special', 'spear')])
+    const withSpecial = blocks('Special').map(b => b.name === 'PowderData' ? { ...b, special: { id: 1, tier: 2 } } : b)
+    const r = resolveImport(withSpecial, ctx, idKeys, new Set(), mockGetRange)
+    expect(r.ok && r.row.warnings).toEqual(['Powder special ignored (not tracked).'])
+  })
+
   it('unknown item name → ImportError', () => {
     const ctx = mkCtx([mkItem(7, 'Morph-Stardust', 'helmet')])
     const r = resolveImport(blocks('NotARealItem'), ctx, idKeys, new Set(), mockGetRange)

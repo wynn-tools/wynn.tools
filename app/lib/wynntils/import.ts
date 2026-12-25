@@ -66,7 +66,7 @@ export function identValueToRaw(value: number, layout: IdentificationLayout, ran
   const lo = Math.min(range.min, range.max)
   const hi = Math.max(range.min, range.max)
   const v = layout === 'legacy'
-    ? Math.round(range.raw * (value / 100))
+    ? Math.round(range.raw * value / 100)
     : Math.sign(range.raw) * Math.abs(value)
   return Math.max(lo, Math.min(hi, v))
 }
@@ -138,6 +138,8 @@ export function resolveImport(
       }
       powders.push(p.element * POWDER_TIERS + (p.tier - 1))
     }
+    if (powderBlock.special)
+      warnings.push('Powder special ignored (not tracked).')
   }
 
   if (blocks.some(b => b.name === 'RerollData'))
