@@ -1,4 +1,4 @@
-import type { Block } from './decode'
+import type { Block, IdentificationLayout } from './decode'
 import type { CleanedRawItem, RawItemIndex } from '~/lib/build/resolve'
 import { describe, expect, it } from 'vitest'
 import { analyzeItem } from './analyze'
@@ -34,7 +34,7 @@ function blocks(opts: {
   idents?: { kind: number, roll: number }[] | null
   powders?: { element: number, tier: number }[]
   reroll?: number
-  layout?: 'v3' | 'legacy'
+  layout?: IdentificationLayout
 } = {}): Block[] {
   const out: Block[] = [
     { id: DataBlockId.StartData, name: 'StartData', version: 1 },
@@ -100,7 +100,7 @@ describe('analyzeItem', () => {
     expect(r.view.shiny).toBeNull()
   })
 
-  it('reads v3 displayed values directly, spell costs with the base sign', () => {
+  it.each(['v3', 'v4'] as const)('reads %s displayed values directly, spell costs with the base sign', (layout) => {
     const ctx = mkCtx([
       mkItem(7, 'Warp', 'helmet', {
         mdPct: { min: 10, max: 30, raw: 30 },
@@ -109,7 +109,7 @@ describe('analyzeItem', () => {
     ])
     const localKeys = new Map(idKeys).set(38, 'raw2ndSpellCost')
     const r = analyzeItem(
-      blocks({ name: 'Warp', idents: [{ kind: 34, roll: 21 }, { kind: 38, roll: 236 }], layout: 'v3' }),
+      blocks({ name: 'Warp', idents: [{ kind: 34, roll: 21 }, { kind: 38, roll: 236 }], layout }),
       ctx,
       localKeys,
       mockGetRange,

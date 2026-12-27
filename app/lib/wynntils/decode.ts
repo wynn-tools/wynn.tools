@@ -5,7 +5,7 @@
  * Original source: apps/api/src/lib/wynntils-decode.ts @ 6ffe242.
  * Underlying format defined by idmangler-lib (src/encoding/string.rs, src/block/mod.rs).
  *
- * Powder bit-ordering follows Wynnpool's implementation (MSB-first within p*5+b).
+ * Version 4 follows Wynntils' docs/ENCODING_STANDARD.md.
  */
 
 export const AREA_A = 0x0F0000
@@ -49,9 +49,16 @@ function decodeVarint(next: () => number): number {
   return (zigzag >>> 1) ^ -(zigzag & 1)
 }
 
-// Wynntils' ItemTransformingVersion is 0-based on the wire (VERSION_3 = 2);
-// upstream Wynnpool gates on `version >= 3`, which no real string reaches.
+// Wynntils' ItemTransformingVersion is 0-based on the wire.
 const VERSION_3 = 2
+const VERSION_4 = 3
+
+function unpackPowder(value: number, tiersPerElement: number): { element: number, tier: number } {
+  return {
+    element: Math.floor((value - 1) / tiersPerElement),
+    tier: (value - 1) % tiersPerElement + 1,
+  }
+}
 
 export enum DataBlockId {
   StartData = 0,
@@ -103,18 +110,21 @@ export interface RerollDataBlock {
   rerollCount: number
 }
 
+export type IdentificationLayout = 'v4' | 'v3' | 'legacy'
+
 export interface IdentificationDataBlock {
   id: DataBlockId.IdentificationData
   name: 'IdentificationData'
   extended: boolean
-  /** v3 stores actual identification values; legacy stores internal rolls (≈30–130). */
-  layout: 'v3' | 'legacy'
+  /** v3 and v4 store actual identification values; legacy stores internal rolls (≈30–130). */
+  layout: IdentificationLayout
   identifications: Array<{
     kind: number
     base: number | null
     value: number | null
-    flags?: number
+    flags?: number // v3 only
     meter?: number
+    perfect?: boolean // v4 only
     preid: boolean
   }>
 }
@@ -124,6 +134,7 @@ export interface PowderDataBlock {
   name: 'PowderData'
   powderSlots: number
   powders: Array<{ element: number, tier: number }>
+  special?: { id: number, tier: number } // v4 only
 }
 
 export interface ShinyDataBlock {
@@ -160,7 +171,7 @@ export interface DamageDataBlock {
   id: DataBlockId.DamageData
   name: 'DamageData'
   attackSpeedId: number
-  dps?: number // v3 only
+  dps?: number // v3 and later
   damages: Array<{ damageTypeId: number, min: number, max: number }>
 }
 
@@ -174,7 +185,7 @@ export interface DefenseDataBlock {
 export interface CustomIdentificationDataBlock {
   id: DataBlockId.CustomIdentificationData
   name: 'CustomIdentificationData'
-  identifications: Array<{ statId: number, value: number, flags?: number, meter?: number }>
+  identifications: Array<{ statId: number, value: number, flags?: number, meter?: number, perfect?: boolean }>
 }
 
 export interface CustomConsumableTypeBlock {
@@ -265,10 +276,19 @@ export type Block
     | MountStatsMaxDataBlock
     | EndDataBlock
 
+const NO_METER = 0xFF
+
+function readRolledStat(next: () => number): { value: number, meter?: number, perfect: boolean } {
+  const value = decodeVarint(next)
+  const meter = next()
+  const perfect = next() !== 0
+  return { value, meter: meter === NO_METER ? undefined : meter, perfect }
+}
+
 function readIdentificationEntries(
   bytes: number[],
   start: number,
-  layout: 'v3' | 'legacy',
+  layout: IdentificationLayout,
 ): { end: number, extended: boolean, entries: IdentificationDataBlock['identifications'] } {
   let i = start
   const next = (): number => {
@@ -289,7 +309,10 @@ function readIdentificationEntries(
       entries.push({ kind, base, value: null, preid: true })
       continue
     }
-    if (layout === 'v3') {
+    if (layout === 'v4') {
+      entries.push({ kind, base, ...readRolledStat(next), preid: false })
+    }
+    else if (layout === 'v3') {
       const value = decodeVarint(next)
       const flags = next()
       // bit0 PERFECT_INTERNAL_ROLL, bit1 ICON_PREFIX, bit2 VANILLA_METER
@@ -317,6 +340,8 @@ export function decodeBlocks(bytes: number[]): Block[] {
     throw new Error('No start block')
   }
   const version = next()
+  if (version > VERSION_4)
+    throw new Error(`Unsupported encoding version: ${version + 1}`)
   const blocks: Block[] = [
     { id: DataBlockId.StartData, name: 'StartData', version },
   ]
@@ -354,7 +379,7 @@ export function decodeBlocks(bytes: number[]): Block[] {
       }
 
       case DataBlockId.IdentificationData: {
-        const layout = version >= VERSION_3 ? 'v3' : 'legacy'
+        const layout = version >= VERSION_4 ? 'v4' : version >= VERSION_3 ? 'v3' : 'legacy'
         const parsed = readIdentificationEntries(bytes, i, layout)
         i = parsed.end
         blocks.push({
@@ -370,30 +395,32 @@ export function decodeBlocks(bytes: number[]): Block[] {
       case DataBlockId.PowderData: {
         const powderSlots = next()
         const powderCount = next()
-        const bits = powderCount * 5
-        const totalBytes = Math.ceil(bits / 8)
+        const [bitsPerPowder, tiersPerElement] = version >= VERSION_4 ? [6, 7] : [5, 6]
+        const totalBytes = Math.ceil(powderCount * bitsPerPowder / 8)
+        if (i + totalBytes > bytes.length)
+          throw new Error('Unexpected end of bytes')
         const raw = bytes.slice(i, i + totalBytes)
         i += totalBytes
         const powders: PowderDataBlock['powders'] = []
         for (let p = 0; p < powderCount; p++) {
           let val = 0
-          for (let b = 0; b < 5; b++) {
-            const bitIdx = p * 5 + b
+          for (let b = 0; b < bitsPerPowder; b++) {
+            const bitIdx = p * bitsPerPowder + b
             const byteVal = raw[Math.floor(bitIdx / 8)]
             const bit = (byteVal >> (7 - (bitIdx % 8))) & 1
             val = (val << 1) | bit
           }
           if (val === 0)
             continue
-          const element = Math.floor(val / 6)
-          const tier = val % 6 === 0 ? 6 : val % 6
-          powders.push({ element, tier })
+          powders.push(unpackPowder(val, tiersPerElement))
         }
+        const specialId = version >= VERSION_4 ? next() : 0
         blocks.push({
           id: DataBlockId.PowderData,
           name: 'PowderData',
           powderSlots,
           powders,
+          ...(specialId !== 0 ? { special: { id: specialId, tier: next() } } : {}),
         })
         break
       }
@@ -427,7 +454,7 @@ export function decodeBlocks(bytes: number[]): Block[] {
           blocks.push({ id, name: 'DurabilityData', effectStrength, maxDurability, currentDurability })
         }
         else {
-          // v3: [max varint, current varint] (effectStrength dropped, fixed at 100)
+          // v3 and later: [max varint, current varint] (effectStrength dropped, fixed at 100)
           const maxDurability = decodeVarint(next)
           const currentDurability = decodeVarint(next)
           blocks.push({ id, name: 'DurabilityData', maxDurability, currentDurability })
@@ -452,7 +479,7 @@ export function decodeBlocks(bytes: number[]): Block[] {
       case DataBlockId.DamageData: {
         let dps: number | undefined
         if (version >= VERSION_3) {
-          // v3 prepends a DPS varint before the standard layout
+          // v3 and later prepend a DPS varint before the standard layout
           dps = decodeVarint(next)
         }
         const attackSpeedId = next()
@@ -486,7 +513,10 @@ export function decodeBlocks(bytes: number[]): Block[] {
         const idents: CustomIdentificationDataBlock['identifications'] = []
         for (let k = 0; k < count; k++) {
           const statId = next()
-          if (version >= VERSION_3) {
+          if (version >= VERSION_4) {
+            idents.push({ statId, ...readRolledStat(next) })
+          }
+          else if (version >= VERSION_3) {
             // v3: [statId byte, value varint, flags byte, optional meter byte]
             const value = decodeVarint(next)
             const flags = next()

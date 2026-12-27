@@ -4,10 +4,9 @@ import type { BuildContext } from '~/lib/build/compute-build'
 import type { CleanedRawItem } from '~/lib/build/resolve'
 import { IDENTIFICATION_MAP } from '~/lib/data/cdn-adapter/key-maps'
 import { isInverted } from '~/lib/data/identifications'
+import { POWDER_TIERS } from '~/lib/data/powder-constants'
 import { defaultGetIdentRange, identValueToRaw } from './import'
 import { overallRollPercent, rollPercent } from './roll-percent'
-
-const POWDER_TIERS_PER_ELEM = 6
 
 export interface InspectorIdRow {
   shorthand: string
@@ -116,7 +115,7 @@ export function analyzeItem(
         warnings.push(`Powder with invalid element ${p.element} — dropped.`)
         continue
       }
-      powders.push(p.element * POWDER_TIERS_PER_ELEM + (p.tier - 1))
+      powders.push(p.element * POWDER_TIERS + (p.tier - 1))
     }
   }
 
